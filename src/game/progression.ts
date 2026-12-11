@@ -356,6 +356,54 @@ export function getPieceUpgradeStatBonus(
   };
 }
 
+export interface GearPieceStatContribution {
+  baseHp: number;
+  baseAtkPct: number;
+  baseDef: number;
+  baseCritPct: number;
+  upgradeHp: number;
+  upgradeAtkFlat: number;
+  upgradeDef: number;
+  upgradeCritPct: number;
+  totalHp: number;
+  totalAtkPct: number;
+  totalAtkFlat: number;
+  totalDef: number;
+  totalCritPct: number;
+}
+
+export function getGearPieceStatContribution(
+  tier: ArmorSetTier,
+  piece: GearPieceSlot,
+  upgradeLevel = 0,
+): GearPieceStatContribution {
+  const def = ARMOR_SET_DEFS[tier];
+  const share = PIECE_STAT_SHARE[piece];
+  const rawBaseHp = def.hpBonus * share.hp;
+  const rawBaseAtkPct = (def.atkMultiplier - 1) * share.atk * 100;
+  const rawBaseDef = def.defBonus * share.def;
+  const rawBaseCritPct = def.critChanceBonus * share.crit * 100;
+
+  const upg = getPieceUpgradeStatBonus(tier, piece, upgradeLevel);
+  const upgCritPct = upg.crit * 100;
+
+  return {
+    baseHp: Number(rawBaseHp.toFixed(1)),
+    baseAtkPct: Number(rawBaseAtkPct.toFixed(1)),
+    baseDef: Number(rawBaseDef.toFixed(1)),
+    baseCritPct: Number(rawBaseCritPct.toFixed(2)),
+    upgradeHp: upg.hp,
+    upgradeAtkFlat: upg.atk,
+    upgradeDef: upg.def,
+    upgradeCritPct: Number(upgCritPct.toFixed(2)),
+    totalHp: Number((rawBaseHp + upg.hp).toFixed(1)),
+    totalAtkPct: Number(rawBaseAtkPct.toFixed(1)),
+    totalAtkFlat: upg.atk,
+    totalDef: Number((rawBaseDef + upg.def).toFixed(1)),
+    totalCritPct: Number((rawBaseCritPct + upgCritPct).toFixed(2)),
+  };
+}
+
 export function upgradeLevelToVisualTier(level: number): UpgradeVisualTier {
   if (level >= 15) return 15;
   if (level >= 13) return 13;

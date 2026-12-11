@@ -1610,7 +1610,7 @@ export class FantasyGameEngine {
       variant: 'player',
       isMaxLevel,
       accentColor: isMaxLevel ? '#fbbf24' : '#38bdf8',
-      worldHeight: isMaxLevel ? 0.44 : 0.36,
+      worldHeight: isMaxLevel ? 0.56 : 0.38,
     });
     this.localNameplate = np;
 

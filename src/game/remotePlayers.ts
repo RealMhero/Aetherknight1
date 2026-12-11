@@ -71,7 +71,7 @@ function buildRemoteNameplate(name: string, level: number) {
     variant: 'player',
     isMaxLevel: level >= MAX_PLAYER_LEVEL,
     accentColor: '#38bdf8',
-    worldHeight: level >= MAX_PLAYER_LEVEL ? 0.44 : 0.36,
+    worldHeight: level >= MAX_PLAYER_LEVEL ? 0.56 : 0.38,
   });
 }
 

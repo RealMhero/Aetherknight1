@@ -456,6 +456,7 @@ function sanitizeUpgradeLevels(raw: unknown): GearUpgradeLevels {
 function sanitizeEquippedGear(
   raw: unknown,
   pieceCounts: GearPieceCounts,
+  setCounts: Record<ArmorSetTier, number>,
   level: number,
   legacySet: ArmorSetTier,
 ): EquippedGearMap {
@@ -467,7 +468,7 @@ function sanitizeEquippedGear(
       if (candidate === 'none') {
         out[piece] = piece === 'sword' || piece === 'bow' ? 'lv1' : 'none';
       } else if (
-        (pieceCounts[candidate]?.[piece] ?? 0) > 0 &&
+        ((pieceCounts[candidate]?.[piece] ?? 0) > 0 || (setCounts[candidate] ?? 0) > 0) &&
         level >= ARMOR_SET_DEFS[candidate].requiredLevel
       ) {
         out[piece] = candidate;
@@ -478,7 +479,7 @@ function sanitizeEquippedGear(
 
   if (legacySet !== 'lv1' && level >= ARMOR_SET_DEFS[legacySet].requiredLevel) {
     for (const piece of GEAR_PIECE_ORDER) {
-      if ((pieceCounts[legacySet]?.[piece] ?? 0) > 0) {
+      if ((pieceCounts[legacySet]?.[piece] ?? 0) > 0 || (setCounts[legacySet] ?? 0) > 0) {
         out[piece] = legacySet;
       }
     }
@@ -492,9 +493,9 @@ function parsePlayerSaveDoc(userId: string, raw: Record<string, unknown>, fallba
       ? raw.lastMapId.slice(0, MAP_LIMITS.maxIdLength)
       : ACTIVE_MAP_ID;
   const fallbackMap = getFallbackWorldMap(rawMapId);
-  const maxCoord = Math.max(20, fallbackMap.playableRadius - 3);
+  const maxCoord = Math.min(498, Math.max(20, fallbackMap.playableRadius - 3));
   const rawHp = typeof raw.playerHp === 'number' ? raw.playerHp : Number(raw.playerHp);
-  const parsedHp = Number.isFinite(rawHp) ? Math.min(500000, Math.max(0, Math.round(rawHp))) : 120;
+  const parsedHp = Number.isFinite(rawHp) ? Math.min(500000, Math.max(0, Math.round(rawHp))) : 180;
 
   const level = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.round(Number(raw.level) || 1)));
   const setCounts = sanitizeSetCounts(raw);
@@ -504,7 +505,7 @@ function parsePlayerSaveDoc(userId: string, raw: Record<string, unknown>, fallba
   const ownsCandidate =
     (setCounts[candidateSet] ?? 0) > 0 && level >= ARMOR_SET_DEFS[candidateSet].requiredLevel;
   const legacyEquippedSet = ownsCandidate ? candidateSet : 'lv1';
-  const equippedGear = sanitizeEquippedGear(raw.equippedGear, pieceCounts, level, legacyEquippedSet);
+  const equippedGear = sanitizeEquippedGear(raw.equippedGear, pieceCounts, setCounts, level, legacyEquippedSet);
   const equippedSet = getDominantArmorTier(equippedGear);
 
   return {
@@ -635,7 +636,7 @@ export function buildInitialGuestSave(uid: string, preferredDisplayName?: string
     lastPosX: starterMap.playerSpawn.x,
     lastPosZ: starterMap.playerSpawn.z,
     lastYaw: normalizeYaw(starterMap.playerSpawn.yaw),
-    playerHp: 120,
+    playerHp: 180,
   };
 }
 
@@ -707,6 +708,18 @@ export async function ensureInitialPlayerSave(user: User, preferredDisplayName?:
           ? (docExists as { val: () => unknown }).val()
           : (docExists as { data: () => unknown }).data()) as Record<string, unknown>;
         const parsed = parsePlayerSaveDoc(uid, rawData, fallbackName);
+        const rawPiecesObj =
+          typeof rawData.pieceCounts === 'object' && rawData.pieceCounts !== null
+            ? (rawData.pieceCounts as Record<string, unknown>)
+            : null;
+        const rawUpgradesObj =
+          typeof rawData.gearUpgradeLevels === 'object' && rawData.gearUpgradeLevels !== null
+            ? (rawData.gearUpgradeLevels as Record<string, unknown>)
+            : null;
+        const missingTierSubkeys =
+          !rawPiecesObj ||
+          !rawUpgradesObj ||
+          ARMOR_SET_ORDER.some((t) => !rawPiecesObj[t] || !rawUpgradesObj[t]);
         // Upgrade legacy documents missing exact position/HP/inventory/equipment fields or new registration name
         const missingFields =
           typeof rawData.lastPosX !== 'number' ||
@@ -730,10 +743,7 @@ export async function ensureInitialPlayerSave(user: User, preferredDisplayName?:
           typeof rawData.miningGloveDurability !== 'number' ||
           typeof rawData.setCounts !== 'object' ||
           rawData.setCounts === null ||
-          typeof rawData.pieceCounts !== 'object' ||
-          rawData.pieceCounts === null ||
-          typeof rawData.gearUpgradeLevels !== 'object' ||
-          rawData.gearUpgradeLevels === null ||
+          missingTierSubkeys ||
           typeof rawData.equippedSet !== 'string' ||
           typeof rawData.equippedGear !== 'object' ||
           rawData.equippedGear === null ||
@@ -810,7 +820,7 @@ export async function ensureInitialPlayerSave(user: User, preferredDisplayName?:
         lastPosX: starterMap.playerSpawn.x,
         lastPosZ: starterMap.playerSpawn.z,
         lastYaw: normalizeYaw(starterMap.playerSpawn.yaw),
-        playerHp: 120,
+        playerHp: 180,
       };
       if (useRtdb) {
         await rtdbSet(rtdbRef(rtdb!, savePath), {
@@ -936,7 +946,7 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
     ? save.lastMapId.slice(0, MAP_LIMITS.maxIdLength)
     : ACTIVE_MAP_ID;
   const targetMap = getFallbackWorldMap(cleanLastMapId);
-  const maxCoord = Math.max(20, targetMap.playableRadius - 2);
+  const maxCoord = Math.min(498, Math.max(20, targetMap.playableRadius - 2));
   const cleanName = sanitizeDisplayName(save.displayName || user.displayName, user.email);
 
   const level = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.round(save.level)));
@@ -948,7 +958,7 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
     (setCounts[candidateSet] ?? 0) > 0 && level >= ARMOR_SET_DEFS[candidateSet].requiredLevel
       ? candidateSet
       : 'lv1';
-  const equippedGear = sanitizeEquippedGear(save.equippedGear, pieceCounts, level, legacySet);
+  const equippedGear = sanitizeEquippedGear(save.equippedGear, pieceCounts, setCounts, level, legacySet);
   const equippedSet = getDominantArmorTier(equippedGear);
   const preferences = sanitizePlayerPreferences(save.preferences, user.uid);
   const warpScrolls = Math.min(

@@ -472,7 +472,7 @@ export class DemonMonster {
         title: this.isBoss ? `BOSS ${this.name} Lv.${this.level}` : `${this.name} Lv.${this.level}`,
         variant: this.isBoss ? 'boss' : 'monster',
         accentColor: accentBorderHex,
-        worldHeight: this.isBoss ? 0.52 : 0.36,
+        worldHeight: this.isBoss ? 0.68 : 0.38,
       }),
     );
     const nameplateMat = track(
@@ -483,7 +483,7 @@ export class DemonMonster {
       }),
     );
     this.nameplateSprite = new THREE.Sprite(nameplateMat);
-    this.nameplateSprite.position.set(0, this.stats.hpBarHeight + (this.isBoss ? 0.34 : 0.25), 0);
+    this.nameplateSprite.position.set(0, this.stats.hpBarHeight + (this.isBoss ? 0.44 : 0.25), 0);
     this.nameplateSprite.scale.set(monsterNp.worldWidth, monsterNp.worldHeight, 1);
     this.group.add(this.nameplateSprite);
 

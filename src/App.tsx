@@ -229,7 +229,8 @@ export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<FantasyGameEngine | null>(null);
   const mapWarpBusyRef = useRef(false);
-  const appliedSaveUidRef = useRef<string | null>(null);
+  const appliedSaveStateRef = useRef<{ uid: string; hydrated: boolean } | null>(null);
+  const cloudSaveHydratedUidRef = useRef<string | null>(null);
   const forceRepatchRef = useRef(false);
   const lastSavedDigestRef = useRef('');
   const lastSaveWriteMsRef = useRef(0);
@@ -260,9 +261,14 @@ export function App() {
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
   const [publishingMap, setPublishingMap] = useState(false);
   const [publishResult, setPublishResult] = useState<string | null>(null);
+  const [cloudSaveHydratedUid, setCloudSaveHydratedUid] = useState<string | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [screen, setScreen] = useState<'home' | 'playing'>('home');
+  const screenRef = useRef<'home' | 'playing'>('home');
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
   const [mapData, setMapData] = useState<WorldMapData | null>(null);
   const [mapSource, setMapSource] = useState<MapLoadSource | null>(null);
   const [preloadPct, setPreloadPct] = useState(0);
@@ -389,7 +395,9 @@ export function App() {
 
       if (!nextUser) {
         activeUid = null;
-        appliedSaveUidRef.current = null;
+        appliedSaveStateRef.current = null;
+        cloudSaveHydratedUidRef.current = null;
+        setCloudSaveHydratedUid(null);
         lastSavedDigestRef.current = '';
         setPlayerSave(null);
         setSaveStatus('idle');
@@ -404,12 +412,21 @@ export function App() {
       }
 
       activeUid = nextUser.uid;
+      appliedSaveStateRef.current = null;
+      cloudSaveHydratedUidRef.current = null;
+      setCloudSaveHydratedUid(null);
+      lastSavedDigestRef.current = '';
+
       const localDraft = getLocalOrInitialPlayerSave(nextUser);
+      playerSaveRef.current = localDraft;
       setPlayerSave(localDraft);
 
       void ensureInitialPlayerSave(nextUser)
         .then((cloudSave) => {
           if (activeUid !== nextUser.uid) return;
+          cloudSaveHydratedUidRef.current = nextUser.uid;
+          setCloudSaveHydratedUid(nextUser.uid);
+          playerSaveRef.current = cloudSave;
           setPlayerSave(cloudSave);
           setSaveStatus('saved');
           setLastSavedAt(Date.now());
@@ -423,6 +440,9 @@ export function App() {
 
       unsubSave = subscribeToPlayerSave(nextUser, (remoteSave) => {
         if (activeUid !== nextUser.uid) return;
+        // Wait until ensureInitialPlayerSave finishes upgrading/reading server truth before treating snapshot as authoritative
+        if (cloudSaveHydratedUidRef.current !== nextUser.uid) return;
+        playerSaveRef.current = remoteSave;
         setPlayerSave(remoteSave);
         setSaveStatus('saved');
         setLastSavedAt(Date.now());
@@ -449,7 +469,7 @@ export function App() {
         fallbackName,
         prefsRef.current,
       );
-      snap.characterNameConfirmed = playerSaveRef.current?.characterNameConfirmed ?? true;
+      snap.characterNameConfirmed = Boolean(playerSaveRef.current?.characterNameConfirmed);
 
       const gearDigest = JSON.stringify(snap.equippedGear ?? {});
       const setsDigest = JSON.stringify(snap.setCounts ?? {});
@@ -475,6 +495,7 @@ export function App() {
 
       lastSaveWriteMsRef.current = now;
       writeLocalPlayerSave(snap);
+      playerSaveRef.current = snap;
       setPlayerSave(snap);
       lastSavedDigestRef.current = digest;
       lastSavedCountersRef.current = {
@@ -485,6 +506,11 @@ export function App() {
         posX: snap.lastPosX,
         posZ: snap.lastPosZ,
       };
+
+      // Never overwrite Firestore with unhydrated local state if cloud save has not been loaded yet
+      if (cloudSaveHydratedUidRef.current !== activeUser.uid) {
+        return false;
+      }
 
       setSaveStatus('saving');
       try {
@@ -554,12 +580,36 @@ export function App() {
   }, [flushPlayerProgress]);
 
   const handleSyncSaveNow = useCallback(async () => {
+    if (user && cloudSaveHydratedUidRef.current !== user.uid) {
+      setSaveStatus('saving');
+      try {
+        const refreshed = await ensureInitialPlayerSave(user);
+        cloudSaveHydratedUidRef.current = user.uid;
+        setCloudSaveHydratedUid(user.uid);
+        playerSaveRef.current = refreshed;
+        setPlayerSave(refreshed);
+        setSaveStatus('saved');
+        setLastSavedAt(Date.now());
+        setSaveErrorMessage(null);
+        if (screenRef.current === 'home') {
+          appliedSaveStateRef.current = null;
+        }
+      } catch (err) {
+        setSaveStatus('error');
+        setSaveErrorMessage(formatFirestoreSaveError(err, 'ไม่สามารถซิงค์เซฟได้'));
+      }
+      return;
+    }
+
     if (engineRef.current) {
       await flushPlayerProgress(true);
     } else if (user) {
       setSaveStatus('saving');
       try {
         const refreshed = await ensureInitialPlayerSave(user);
+        cloudSaveHydratedUidRef.current = user.uid;
+        setCloudSaveHydratedUid(user.uid);
+        playerSaveRef.current = refreshed;
         setPlayerSave(refreshed);
         setSaveStatus('saved');
         setLastSavedAt(Date.now());
@@ -608,6 +658,8 @@ export function App() {
       engineRef.current?.setPlayerDisplayName(clean);
       setSaveStatus('saving');
       await savePlayerProgress(updatedSave);
+      cloudSaveHydratedUidRef.current = activeUser.uid;
+      setCloudSaveHydratedUid(activeUser.uid);
       setSaveStatus('saved');
       setLastSavedAt(Date.now());
       setSaveErrorMessage(null);
@@ -633,7 +685,7 @@ export function App() {
   const handleForceRepatch = useCallback(() => {
     clearAssetLoadFailures();
     forceRepatchRef.current = true;
-    appliedSaveUidRef.current = null;
+    appliedSaveStateRef.current = null;
     setBootError(null);
     setEngineReady(false);
     setPreloadPct(2);
@@ -859,9 +911,20 @@ export function App() {
   useEffect(() => {
     const engine = engineRef.current;
     if (!engineReady || !engine || !user || !playerSave) return;
-    if (appliedSaveUidRef.current === user.uid || mapWarpBusyRef.current) return;
+    if (screen !== 'home' || mapWarpBusyRef.current) return;
 
-    appliedSaveUidRef.current = user.uid;
+    const isCloudHydrated = cloudSaveHydratedUid === user.uid;
+    const prevApplied = appliedSaveStateRef.current;
+    // Skip only if we already applied for this uid at the same (or higher) hydration status
+    if (
+      prevApplied &&
+      prevApplied.uid === user.uid &&
+      (prevApplied.hydrated || !isCloudHydrated)
+    ) {
+      return;
+    }
+
+    appliedSaveStateRef.current = { uid: user.uid, hydrated: isCloudHydrated };
 
     const diedBeforeClose = playerSave.playerHp <= 0;
     const targetMapId = diedBeforeClose ? VILLAGE_MAP_ID : (playerSave.lastMapId || VILLAGE_MAP_ID);
@@ -918,7 +981,7 @@ export function App() {
           engine.applyPlayerSave(playerSave, !diedBeforeClose);
           if (diedBeforeClose) {
             engine.completeVillageRespawn();
-            void flushPlayerProgress(true);
+            if (isCloudHydrated) void flushPlayerProgress(true);
           }
           engine.setPaused(true);
           setPreloadPct(100);
@@ -932,11 +995,11 @@ export function App() {
       engine.applyPlayerSave(playerSave, !diedBeforeClose);
       if (diedBeforeClose) {
         engine.respawnPlayer();
-        void flushPlayerProgress(true);
+        if (isCloudHydrated) void flushPlayerProgress(true);
       }
       engine.setPaused(true);
     }
-  }, [engineReady, user, playerSave, flushPlayerProgress]);
+  }, [engineReady, user, playerSave, cloudSaveHydratedUid, screen, flushPlayerProgress]);
 
   // Real-time autosave when gameplay stats, equipment, or position change + save on tab hide/leave
   useEffect(() => {
@@ -1306,7 +1369,11 @@ export function App() {
   const handleStartGame = useCallback(() => {
     const activeSave = playerSaveRef.current;
     if (!engineReady || !engineRef.current || !user || !activeSave || mapWarpBusyRef.current) return;
-    appliedSaveUidRef.current = user.uid;
+    if (cloudSaveHydratedUidRef.current !== user.uid && saveStatus !== 'error') return;
+    appliedSaveStateRef.current = {
+      uid: user.uid,
+      hydrated: cloudSaveHydratedUidRef.current === user.uid,
+    };
     engineRef.current.applyPlayerSave(activeSave, activeSave.playerHp > 0);
     engineRef.current.connectOnline(activeSave.displayName || user.displayName || 'Knight');
     engineRef.current.startGameplay();
@@ -1314,7 +1381,7 @@ export function App() {
     setEntryPromptOpen(false);
     autoFsAttemptedRef.current = false;
     void requestLandscapeFullscreenAuto();
-  }, [engineReady, user, requestLandscapeFullscreenAuto]);
+  }, [engineReady, user, saveStatus, requestLandscapeFullscreenAuto]);
 
   // HUD Callbacks
   const handleJoystickMove = useCallback((x: number, y: number) => {
@@ -1536,7 +1603,12 @@ export function App() {
           assetLoadFailures={assetLoadFailures}
           onRetryBoot={handleRetryBoot}
           onForceRepatch={handleForceRepatch}
-          isReady={Boolean(user) && engineReady && !mapPreparing}
+          isReady={
+            Boolean(user) &&
+            engineReady &&
+            !mapPreparing &&
+            (cloudSaveHydratedUid === user?.uid || saveStatus === 'error')
+          }
           mapPreparing={mapPreparing}
           playerSave={playerSave}
           characterNameSaving={characterNameSaving}
